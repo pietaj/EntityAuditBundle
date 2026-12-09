@@ -27,6 +27,7 @@ use Doctrine\ORM\Mapping\QuoteStrategy;
 use Doctrine\ORM\PersistentCollection;
 use Doctrine\ORM\Persisters\Entity\EntityPersister;
 use SimpleThings\EntityAudit\Collection\AuditedCollection;
+use SimpleThings\EntityAudit\Collection\LazyCollection;
 use SimpleThings\EntityAudit\Exception\DeletedException;
 use SimpleThings\EntityAudit\Exception\InvalidRevisionException;
 use SimpleThings\EntityAudit\Exception\NoRevisionFoundException;
@@ -1053,23 +1054,12 @@ class AuditReader
                     $collection = new ArrayCollection();
                     if (0 < \count($rows)) {
                         if ($this->metadataFactory->isAudited($targetEntity)) {
-                            foreach ($rows as $row) {
-                                $id = [];
-
-                                foreach (self::getRelationToTargetKeyColumns($assoc) as $targetKeyJoinColumn => $targetKeyColumn) {
-                                    $joinKey = $row[$targetKeyJoinColumn];
-                                    $id[$targetKeyColumn] = $joinKey;
-                                }
-                                try {
-                                    $object = $this->find($targetClass->getName(), $id, $revision);
-                                } catch (NoRevisionFoundException) {
-                                    // The entity does not have any revision yet. So let's get the actual state of it.
-                                    $object = $this->em->getRepository($targetClass->getName())->findOneBy($id);
-                                }
-                                if (null !== $object) {
-                                    $collection->add($object);
-                                }
-                            }
+                            $collection = $this->createLazyAuditedCollection(
+                                $targetClass->getName(),
+                                $rows,
+                                self::getRelationToTargetKeyColumns($assoc),
+                                $revision
+                            );
                         } else {
                             if ($this->loadNativeCollections) {
                                 $collection = new PersistentCollection(
@@ -1134,26 +1124,12 @@ class AuditReader
 
                         $rows = $this->em->getConnection()->fetchAllAssociative($query, $values);
 
-                        if (0 < \count($rows)) {
-                            foreach ($rows as $row) {
-                                $id = [];
-                                /** @phpstan-var string $sourceKeyColumn */
-                                foreach ($targetAssoc['relationToSourceKeyColumns'] as $sourceKeyJoinColumn => $sourceKeyColumn) {
-                                    $joinKey = $row[$sourceKeyJoinColumn];
-                                    $id[$sourceKeyColumn] = $joinKey;
-                                }
-
-                                try {
-                                    $object = $this->find($targetClass->getName(), $id, $revision);
-                                } catch (NoRevisionFoundException) {
-                                    // The entity does not have any revision yet. So let's get the actual state of it.
-                                    $object = $this->em->getRepository($targetClass->getName())->findOneBy($id);
-                                }
-                                if (null !== $object) {
-                                    $collection->add($object);
-                                }
-                            }
-                        }
+                        $collection = $this->createLazyAuditedCollection(
+                            $targetClass->getName(),
+                            $rows,
+                            $targetAssoc['relationToSourceKeyColumns'],
+                            $revision
+                        );
                     } else {
                         if ($this->loadNativeCollections) {
                             $collection = new PersistentCollection(
@@ -1184,5 +1160,42 @@ class AuditReader
         $eventManager->dispatchEvent(Events::postLoad, new PostLoadEventArgs($entity, $this->em));
 
         return $entity;
+    }
+
+    /**
+     * Resolves the rows of a many-to-many audit join table into entities at the given revision, on first use:
+     * resolving them right away would read, recursively, every entity reachable through such associations.
+     *
+     * @param class-string                     $className
+     * @param array<int, array<string, mixed>> $rows
+     * @param array<string, string>            $keyColumns join table column => identifier of $className
+     *
+     * @return LazyCollection<int, object>
+     */
+    private function createLazyAuditedCollection(string $className, array $rows, array $keyColumns, int|string $revision): LazyCollection
+    {
+        return new LazyCollection(function () use ($className, $rows, $keyColumns, $revision): ArrayCollection {
+            /** @var ArrayCollection<int, object> */
+            $collection = new ArrayCollection();
+
+            foreach ($rows as $row) {
+                $id = [];
+                foreach ($keyColumns as $joinColumn => $keyColumn) {
+                    $id[$keyColumn] = $row[$joinColumn];
+                }
+
+                try {
+                    $object = $this->find($className, $id, $revision);
+                } catch (NoRevisionFoundException) {
+                    // The entity does not have any revision yet. So let's get the actual state of it.
+                    $object = $this->em->getRepository($className)->findOneBy($id);
+                }
+                if (null !== $object) {
+                    $collection->add($object);
+                }
+            }
+
+            return $collection;
+        });
     }
 }

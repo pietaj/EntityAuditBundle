@@ -50,6 +50,8 @@ final class IssueNoRevisionManyToManyTest extends BaseTestCase
         $entity = $reader->find(Company::class, 1, 1);
         // Exception NoRevisionFoundException wasn't thrown
         static::assertInstanceOf(Company::class, $entity);
+        // The collection is resolved on first use: falls back to the current state of the type
+        static::assertCount(1, $entity->getDocumentTypes());
     }
 
     public function testInverseSide(): void
@@ -73,5 +75,7 @@ final class IssueNoRevisionManyToManyTest extends BaseTestCase
         $entity = $reader->find(DocumentType::class, 1, 1);
         // Exception NoRevisionFoundException wasn't thrown
         static::assertInstanceOf(DocumentType::class, $entity);
+        // The collection is resolved on first use: falls back to the current state of the company
+        static::assertCount(1, $entity->getCompanies());
     }
 }
