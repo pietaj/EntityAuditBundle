@@ -1062,16 +1062,7 @@ class AuditReader
                             );
                         } else {
                             if ($this->loadNativeCollections) {
-                                $collection = new PersistentCollection(
-                                    $this->em,
-                                    $targetClass,
-                                    new ArrayCollection()
-                                );
-
-                                $this->getEntityPersister($targetEntity)
-                                    ->loadManyToManyCollection($assoc, $entity, $collection);
-
-                                $classMetadata->setFieldValue($entity, $assoc['fieldName'], $collection);
+                                $collection = $this->createLazyNativeManyToManyCollection($targetClass, $assoc, $entity);
                             } else {
                                 $classMetadata->setFieldValue($entity, $assoc['fieldName'], new ArrayCollection());
                             }
@@ -1132,16 +1123,7 @@ class AuditReader
                         );
                     } else {
                         if ($this->loadNativeCollections) {
-                            $collection = new PersistentCollection(
-                                $this->em,
-                                $targetClass,
-                                new ArrayCollection()
-                            );
-
-                            $this->getEntityPersister($assoc['targetEntity'])
-                                ->loadManyToManyCollection($assoc, $entity, $collection);
-
-                            $classMetadata->setFieldValue($entity, $assoc['fieldName'], $collection);
+                            $collection = $this->createLazyNativeManyToManyCollection($targetClass, $assoc, $entity);
                         } else {
                             $classMetadata->setFieldValue($entity, $assoc['fieldName'], new ArrayCollection());
                         }
@@ -1160,6 +1142,24 @@ class AuditReader
         $eventManager->dispatchEvent(Events::postLoad, new PostLoadEventArgs($entity, $this->em));
 
         return $entity;
+    }
+
+    /**
+     * Reads a many-to-many association whose owning side is not audited, in its current state, on first use:
+     * the association can hold every row of a large table, and the history views seldom render it.
+     *
+     * @param ClassMetadata<object> $targetClass
+     *
+     * @return LazyCollection<int, object>
+     */
+    private function createLazyNativeManyToManyCollection(ClassMetadata $targetClass, mixed $assoc, object $entity): LazyCollection
+    {
+        return new LazyCollection(function () use ($targetClass, $assoc, $entity): ArrayCollection {
+            $collection = new PersistentCollection($this->em, $targetClass, new ArrayCollection());
+            $this->getEntityPersister($targetClass->getName())->loadManyToManyCollection($assoc, $entity, $collection);
+
+            return new ArrayCollection($collection->toArray());
+        });
     }
 
     /**
